@@ -320,6 +320,266 @@ def build_singbox_variants(configs, servers_by_id):
         "singbox-config-fragment.json": (frag_cfg, frag_n),
     }
 
+# ---------- FlClash / Clash (Concord core) profile ----------
+
+FLAG_COUNTRY = {
+    "🇺🇸": "United States", "🇩🇪": "Germany", "🇫🇮": "Finland", "🇦🇹": "Austria",
+    "🇫🇷": "France", "🇬🇧": "United Kingdom", "🇮🇹": "Italy", "🇳🇱": "Netherlands",
+    "🇪🇸": "Spain", "🇺🇦": "Ukraine", "🇱🇺": "Luxembourg", "🇨🇭": "Switzerland",
+    "🇸🇪": "Sweden", "🇵🇱": "Poland", "🇨🇿": "Czechia", "🇷🇴": "Romania",
+    "🇲🇩": "Moldova", "🇹🇷": "Turkey", "🇱🇹": "Lithuania", "🇱🇻": "Latvia",
+    "🇪🇪": "Estonia", "🇧🇪": "Belgium", "🇩🇰": "Denmark", "🇳🇴": "Norway",
+    "🇮🇪": "Ireland", "🇵🇹": "Portugal", "🇬🇷": "Greece", "🇧🇬": "Bulgaria",
+    "🇭🇺": "Hungary", "🇸🇰": "Slovakia", "🇸🇮": "Slovenia", "🇭🇷": "Croatia",
+    "🇷🇸": "Serbia", "🇨🇦": "Canada", "🇯🇵": "Japan", "🇸🇬": "Singapore",
+    "🇮🇳": "India", "🇦🇪": "UAE", "🇮🇱": "Israel", "🇷🇺": "Russia",
+    "🇰🇿": "Kazakhstan", "🇧🇷": "Brazil", "🇦🇺": "Australia", "🇭🇰": "Hong Kong",
+    "🇰🇷": "South Korea", "🇹🇼": "Taiwan", "🇬🇪": "Georgia", "🇦🇲": "Armenia",
+    "🇦🇿": "Azerbaijan", "🇮🇷": "Iran", "🇮🇶": "Iraq", "🇴🇲": "Oman",
+    "🇶🇦": "Qatar", "🇸🇦": "Saudi Arabia", "🇧🇭": "Bahrain", "🇰🇼": "Kuwait",
+    "🇯🇴": "Jordan", "🇱🇧": "Lebanon", "🇪🇬": "Egypt", "🇿🇦": "South Africa",
+    "🇦🇷": "Argentina", "🇨🇱": "Chile", "🇲🇽": "Mexico",
+}
+GAME_DOMAINS = [
+    "steampowered.com", "steamcontent.com", "steamstatic.com", "steamcommunity.com",
+    "valvesoftware.com", "epicgames.com", "epicgames.dev", "riotgames.com",
+    "leagueoflegends.com", "blizzard.com", "battle.net", "ea.com", "origin.com",
+    "ubisoft.com", "ubi.com", "playstation.com", "playstation.net", "xboxlive.com",
+    "xbox.com", "discord.com", "discord.gg", "discordapp.com", "roblox.com",
+    "minecraft.net", "mojang.com", "faceit.com", "esea.net",
+]
+
+def _xhttp_opts(x):
+    opts = {}
+    if not isinstance(x, dict):
+        return opts
+    if x.get("path"):
+        opts["path"] = x["path"]
+    if x.get("host"):
+        opts["host"] = x["host"]
+    if x.get("mode"):
+        opts["mode"] = x["mode"]
+    if isinstance(x.get("headers"), dict) and x["headers"]:
+        opts["headers"] = {str(k): str(v) for k, v in x["headers"].items()}
+    extra = x.get("extra") if isinstance(x.get("extra"), dict) else {}
+    if extra.get("xPaddingBytes") not in (None, ""):
+        opts["x-padding-bytes"] = str(extra["xPaddingBytes"])
+    if extra.get("scMaxEachPostBytes") not in (None, ""):
+        opts["sc-max-each-post-bytes"] = str(extra["scMaxEachPostBytes"])
+    if extra.get("scMinPostsIntervalMs") not in (None, ""):
+        opts["sc-min-posts-interval-ms"] = str(extra["scMinPostsIntervalMs"])
+    xmux = extra.get("xmux") if isinstance(extra.get("xmux"), dict) else {}
+    reuse_map = {
+        "maxConcurrency": "max-concurrency",
+        "maxConnections": "max-connections",
+        "cMaxReuseTimes": "c-max-reuse-times",
+        "hMaxReusableSecs": "h-max-reusable-secs",
+        "hMaxRequestTimes": "h-max-request-times",
+        "hKeepAlivePeriod": "h-keep-alive-period",
+    }
+    reuse = {}
+    for k, v in xmux.items():
+        if k in reuse_map and v not in (None, ""):
+            try:
+                reuse[reuse_map[k]] = int(v) if reuse_map[k] == "h-keep-alive-period" else str(v)
+            except Exception:
+                reuse[reuse_map[k]] = str(v)
+    if reuse:
+        opts["reuse-settings"] = reuse
+    return opts
+
+def clash_proxy_from_config(cfg, name):
+    proxy = pick_proxy(cfg)
+    if not proxy:
+        return None
+    proto = (proxy.get("protocol") or "").lower()
+    ss = proxy.get("streamSettings") or {}
+    settings = proxy.get("settings") or {}
+    if proto == "shadowsocks":
+        peer = (settings.get("servers") or [{}])[0]
+        return {
+            "name": name, "type": "ss", "server": peer.get("address"), "port": int(peer.get("port") or 0),
+            "cipher": peer.get("method", ""), "password": peer.get("password", ""), "udp": True,
+        }
+    if proto != "vless":
+        return None
+    peer = (settings.get("vnext") or [{}])[0]
+    user = (peer.get("users") or [{}])[0]
+    out = {
+        "name": name, "type": "vless", "server": peer.get("address"), "port": int(peer.get("port") or 0),
+        "uuid": user.get("id", ""), "udp": True,
+    }
+    if user.get("flow"):
+        out["flow"] = user["flow"]
+    enc = user.get("encryption")
+    if enc and enc != "none":
+        out["encryption"] = enc
+    security = ss.get("security") or "none"
+    if security == "reality":
+        r = ss.get("realitySettings") or {}
+        out["tls"] = True
+        out["servername"] = r.get("serverName") or peer.get("address")
+        out["client-fingerprint"] = r.get("fingerprint") or "chrome"
+        ro = {"public-key": r.get("publicKey") or r.get("password") or "", "short-id": r.get("shortId") or ""}
+        ro["support-x25519mlkem768"] = True
+        out["reality-opts"] = ro
+    elif security == "tls":
+        t = ss.get("tlsSettings") or {}
+        out["tls"] = True
+        out["servername"] = t.get("serverName") or peer.get("address")
+        if t.get("fingerprint"):
+            out["client-fingerprint"] = t["fingerprint"]
+        if t.get("alpn"):
+            out["alpn"] = t["alpn"] if isinstance(t["alpn"], list) else [t["alpn"]]
+    network = ss.get("network") or "tcp"
+    if network in ("raw", "tcp"):
+        pass
+    elif network == "xhttp":
+        out["network"] = "xhttp"
+        out["xhttp-opts"] = _xhttp_opts(ss.get("xhttpSettings") or ss.get("splithttpSettings") or {})
+        if "host" not in out["xhttp-opts"]:
+            out["xhttp-opts"]["host"] = out.get("servername") or ""
+    elif network == "httpupgrade":
+        h = ss.get("httpupgradeSettings") or {}
+        out["network"] = "ws"
+        wo = {"path": h.get("path") or "/", "v2ray-http-upgrade": True}
+        if h.get("host"):
+            wo["headers"] = {"Host": h["host"]}
+        out["ws-opts"] = wo
+    elif network == "ws":
+        w = ss.get("wsSettings") or {}
+        out["network"] = "ws"
+        wo = {"path": w.get("path") or "/"}
+        host = w.get("host") or ((w.get("headers") or {}).get("Host"))
+        if host:
+            wo["headers"] = {"Host": host}
+        out["ws-opts"] = wo
+    elif network == "grpc":
+        g = ss.get("grpcSettings") or {}
+        out["network"] = "grpc"
+        out["grpc-opts"] = {"grpc-service-name": g.get("serviceName") or ""}
+    else:
+        return None
+    return out
+
+def _yaml_scalar(v):
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    return json.dumps(str(v), ensure_ascii=False)
+
+def yaml_dump(obj, indent=0):
+    sp = " " * indent
+    lines = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key = k if isinstance(k, str) and all(c.isalnum() or c in "_-." for c in k) else json.dumps(str(k), ensure_ascii=False)
+            if isinstance(v, dict):
+                if v:
+                    lines.append(f"{sp}{key}:")
+                    lines.extend(yaml_dump(v, indent + 2))
+                else:
+                    lines.append(f"{sp}{key}: {{}}")
+            elif isinstance(v, list):
+                if v:
+                    lines.append(f"{sp}{key}:")
+                    lines.extend(yaml_dump(v, indent + 2))
+                else:
+                    lines.append(f"{sp}{key}: []")
+            else:
+                lines.append(f"{sp}{key}: {_yaml_scalar(v)}")
+    elif isinstance(obj, list):
+        for item in obj:
+            if isinstance(item, dict) and item:
+                lines.append(f"{sp}-")
+                lines.extend(yaml_dump(item, indent + 2))
+            elif isinstance(item, list) and item:
+                lines.append(f"{sp}-")
+                lines.extend(yaml_dump(item, indent + 2))
+            else:
+                lines.append(f"{sp}- {_yaml_scalar(item)}")
+    return lines
+
+def build_flclash_yaml(configs, servers_by_id):
+    proxies = []
+    country = {}
+    country_order = []
+    for sid, raw in configs.items():
+        s = servers_by_id.get(sid)
+        if not s or (s.get("tier") or "standard") == "vip":
+            continue
+        name = display_name(sid, s, False)
+        try:
+            p = clash_proxy_from_config(json.loads(raw), name)
+        except Exception:
+            p = None
+        if not p:
+            continue
+        proxies.append(p)
+        flag = (s.get("flag") or "🌐").strip() or "🌐"
+        if flag not in country:
+            country[flag] = []
+            country_order.append(flag)
+        country[flag].append(name)
+    if not proxies:
+        return None, 0
+    all_names = [p["name"] for p in proxies]
+    AUTO = "⚡ Auto (Lowest Latency)"
+    GAME = "🎮 Gaming (Smart)"
+    MAIN = "🚀 Proxy"
+    country_groups = []
+    country_names = []
+    for flag in sorted(country_order, key=lambda f: FLAG_COUNTRY.get(f, f)):
+        label = f"{flag} {FLAG_COUNTRY.get(flag, 'Other')}".strip()
+        if label in country_names:
+            label = f"{label} {len(country_names)}"
+        country_names.append(label)
+        country_groups.append({"name": label, "type": "select", "proxies": country[flag]})
+    groups = [
+        {"name": MAIN, "type": "select", "proxies": [AUTO, GAME] + country_names + ["DIRECT"], "default-selected": AUTO},
+        {"name": AUTO, "type": "url-test", "url": "http://www.gstatic.com/generate_204", "interval": 180, "tolerance": 25, "lazy": False, "proxies": all_names},
+        {"name": GAME, "type": "smart", "url": "http://www.gstatic.com/generate_204", "interval": 180, "tolerance": 25, "lazy": False, "proxies": all_names},
+    ] + country_groups
+    rules = [
+        "DOMAIN-SUFFIX,local,DIRECT",
+        "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+        "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+        "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+        "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+        "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+        "IP-CIDR6,fc00::/7,DIRECT,no-resolve",
+        "IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+        "DOMAIN-SUFFIX,ir,DIRECT",
+    ]
+    for d in GAME_DOMAINS:
+        rules.append(f"DOMAIN-SUFFIX,{d},{GAME}")
+    rules.append(f"MATCH,{MAIN}")
+    profile = {
+        "mixed-port": 7890,
+        "allow-lan": False,
+        "mode": "rule",
+        "log-level": "info",
+        "ipv6": False,
+        "unified-delay": True,
+        "tcp-concurrent": True,
+        "profile": {"store-selected": True, "store-fake-ip": True},
+        "dns": {
+            "enable": True,
+            "ipv6": False,
+            "enhanced-mode": "fake-ip",
+            "fake-ip-range": "198.18.0.1/16",
+            "default-nameserver": ["1.1.1.1", "8.8.8.8"],
+            "nameserver": ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"],
+        },
+        "proxies": proxies,
+        "proxy-groups": groups,
+        "rules": rules,
+    }
+    return "\n".join(yaml_dump(profile)) + "\n", len(proxies)
+
 # ---------- panel ----------
 
 class PanelClient:
@@ -466,6 +726,7 @@ def main():
         return base64.b64encode(("\n".join(lines) + "\n").encode("utf-8")).decode() + "\n"
 
     sb = build_singbox_variants(configs, standard)
+    flclash_yaml, n_flclash = build_flclash_yaml(configs, standard)
     files = {
         "v2ray-plain.txt": b64(plain),
         "v2ray-fragment.txt": b64(frag),
@@ -479,10 +740,12 @@ def main():
         sb_counts[fname] = cnt
         if cfg:
             files[fname] = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"
+    if flclash_yaml:
+        files["flclash.yaml"] = flclash_yaml
 
     dist = pathlib.Path(os.environ.get("DIST_DIR", "dist"))
     write_dist(dist, files)
-    print(f"fetched servers={len(servers)} standard={len(standard)} configs={len(configs)} errors={len(errors)} links={len(plain)} singbox={sb_counts}")
+    print(f"fetched servers={len(servers)} standard={len(standard)} configs={len(configs)} errors={len(errors)} links={len(plain)} singbox={sb_counts} flclash={n_flclash}")
 
     gist_id = os.environ.get("GIST_ID", "").strip()
     gist_token = os.environ.get("GIST_TOKEN", "").strip()
