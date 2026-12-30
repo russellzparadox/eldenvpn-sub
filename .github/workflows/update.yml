@@ -1,0 +1,44 @@
+name: Update EldenVPN subscriptions
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-eldenvpn-subscriptions
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Fetch servers and update gist
+        env:
+          ELDENVPN_USER: ${{ secrets.ELDENVPN_USER }}
+          ELDENVPN_PASS: ${{ secrets.ELDENVPN_PASS }}
+          ELDENVPN_DEVICE_ID: ${{ secrets.ELDENVPN_DEVICE_ID }}
+          ELDENVPN_DEVICE_NAME: GitHub Subscription Updater
+          GIST_ID: ${{ secrets.GIST_ID }}
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        run: python3 update.py
+
+      - name: Keep repository active
+        run: |
+          set -e
+          day=$(date -u +%F)
+          if [ "$(cat last_run_day.txt 2>/dev/null || true)" != "$day" ]; then
+            echo "$day" > last_run_day.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add last_run_day.txt
+            git commit -m "keepalive $day"
+            git push
+          fi
