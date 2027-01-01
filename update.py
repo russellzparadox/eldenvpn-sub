@@ -509,7 +509,7 @@ def build_flclash_yaml(configs, servers_by_id):
     country_order = []
     for sid, raw in configs.items():
         s = servers_by_id.get(sid)
-        if not s or (s.get("tier") or "standard") == "vip":
+        if not s:
             continue
         name = display_name(sid, s, False)
         try:
@@ -707,7 +707,7 @@ def main():
         raise SystemExit(f"no configs fetched; errors={errors[:3]}")
 
     fm_json = json.dumps(fragment_finalmask(SM_FRAG_PRESET), separators=(",", ":"), ensure_ascii=False)
-    standard = {sid: s for sid, s in servers.items() if (s.get("tier") or "standard") != "vip"}
+    standard = dict(servers)
     plain, frag, both = [], [], []
     for sid, raw in configs.items():
         s = standard.get(sid)
@@ -750,7 +750,7 @@ def main():
     gist_id = os.environ.get("GIST_ID", "").strip()
     gist_token = os.environ.get("GIST_TOKEN", "").strip()
     if gist_id and gist_token:
-        desc = f"EldenVPN subscription (non-VIP, normal+fragment) · {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())} · {len(plain)} servers"
+        desc = f"EldenVPN subscription (standard+VIP, normal+fragment) · {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())} · {len(plain)} servers"
         update_gist(gist_id, gist_token, files, desc)
         print("gist updated")
     else:
